@@ -315,8 +315,14 @@ def parse_goto_preset(xml_text: str) -> tuple[str, str]:
 
 
 def override_get_status_move_state(xml_text: str, is_moving: bool) -> str:
-    """Override MoveStatus/PanTilt in GetStatusResponse with emulated MOVING/IDLE state."""
+    """Override MoveStatus/PanTilt and ensure Position/PanTilt exists in GetStatusResponse."""
     state = "MOVING" if is_moving else "IDLE"
+    pos_block = (
+        '<tt:Position xmlns:tt="http://www.onvif.org/ver10/schema">'
+        '<tt:PanTilt x="0.0" y="0.0" '
+        'space="http://www.onvif.org/ver10/tptz/PanTiltSpaces/PositionGenericSpace"/>'
+        "</tt:Position>"
+    )
 
     def _patch_ms(m: re.Match[str]) -> str:
         block = m.group(0)
@@ -330,25 +336,55 @@ def override_get_status_move_state(xml_text: str, is_moving: bool) -> str:
             )
         return block
 
-    if re.search(r"<(?:[a-zA-Z0-9_-]+:)?MoveStatus\b", xml_text):
-        return re.sub(
+    out = xml_text
+    if re.search(r"<(?:[a-zA-Z0-9_-]+:)?MoveStatus\b", out):
+        out = re.sub(
             r"<(?:[a-zA-Z0-9_-]+:)?MoveStatus\b[^>]*>.*?</(?:[a-zA-Z0-9_-]+:)?MoveStatus>",
             _patch_ms,
-            xml_text,
+            out,
             flags=re.S,
         )
-
-    # If camera omitted MoveStatus completely, inject it inside PTZStatus
-    pm = re.search(r"<([a-zA-Z0-9_-]+):PTZStatus\b", xml_text)
-    if pm:
-        ms_block = f"<tt:MoveStatus><tt:PanTilt>{state}</tt:PanTilt><tt:Zoom>IDLE</tt:Zoom></tt:MoveStatus>"
-        return re.sub(
+    elif re.search(r"</(?:[a-zA-Z0-9_-]+:)?PTZStatus>", out):
+        ms_block = (
+            '<tt:MoveStatus xmlns:tt="http://www.onvif.org/ver10/schema">'
+            f"<tt:PanTilt>{state}</tt:PanTilt><tt:Zoom>IDLE</tt:Zoom></tt:MoveStatus>"
+        )
+        out = re.sub(
             r"(</(?:[a-zA-Z0-9_-]+:)?PTZStatus>)",
             rf"{ms_block}\1",
-            xml_text,
+            out,
             count=1,
         )
-    return xml_text
+
+    # Frigate seeds RelativeMove.Translation from GetStatus.Position.PanTilt;
+    # cameras like Reolink P830 omit Position, causing AttributeError in Frigate.
+    has_pos_pantilt = bool(
+        re.search(
+            r"<(?:[a-zA-Z0-9_-]+:)?Position\b[^>]*>.*?<(?:[a-zA-Z0-9_-]+:)?PanTilt\b",
+            out,
+            flags=re.S,
+        )
+    )
+    if not has_pos_pantilt:
+        if re.search(r"<(?:[a-zA-Z0-9_-]+:)?Position\b[^>]*/\s*>", out):
+            out = re.sub(r"<(?:[a-zA-Z0-9_-]+:)?Position\b[^>]*/\s*>", pos_block, out, count=1)
+        elif re.search(r"<(?:[a-zA-Z0-9_-]+:)?Position\b[^>]*>.*?</(?:[a-zA-Z0-9_-]+:)?Position>", out, flags=re.S):
+            out = re.sub(
+                r"<(?:[a-zA-Z0-9_-]+:)?Position\b[^>]*>.*?</(?:[a-zA-Z0-9_-]+:)?Position>",
+                pos_block,
+                out,
+                count=1,
+                flags=re.S,
+            )
+        elif re.search(r"<(?:[a-zA-Z0-9_-]+:)?PTZStatus\b[^>]*>", out):
+            out = re.sub(
+                r"(<(?:[a-zA-Z0-9_-]+:)?PTZStatus\b[^>]*>)",
+                rf"\1{pos_block}",
+                out,
+                count=1,
+            )
+
+    return out
 
 
 class CameraProxyState:

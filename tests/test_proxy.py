@@ -156,7 +156,9 @@ def test_emulated_relative_move_triggers_continuous_move_stop_and_status():
 def test_override_get_status_when_missing():
     xml = "<tptz:GetStatusResponse><tptz:PTZStatus><tt:Error/></tptz:PTZStatus></tptz:GetStatusResponse>"
     out = override_get_status_move_state(xml, True)
-    assert "<tt:MoveStatus><tt:PanTilt>MOVING</tt:PanTilt>" in out
+    assert "<tt:PanTilt>MOVING</tt:PanTilt>" in out
+    assert '<tt:PanTilt x="0.0" y="0.0"' in out
+    assert "<tt:Position" in out
 
 
 def test_inject_fov_into_profiles_replaces_generic_space():
