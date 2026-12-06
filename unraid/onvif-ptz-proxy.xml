@@ -13,7 +13,7 @@
   <Category>HomeAutomation: Security: Tools:</Category>
   <WebUI>http://[IP]:[PORT:8080]/status</WebUI>
   <TemplateURL>https://raw.githubusercontent.com/jakezp/onvif-ptz-proxy/main/unraid/onvif-ptz-proxy.xml</TemplateURL>
-  <Icon>https://raw.githubusercontent.com/blakeblackshear/frigate/master/web/public/images/android-chrome-192x192.png</Icon>
+  <Icon>https://raw.githubusercontent.com/jakezp/onvif-ptz-proxy/main/unraid/icon.png</Icon>
   <ExtraParams>--restart=unless-stopped</ExtraParams>
   <PostArgs/>
   <CPUset/>
