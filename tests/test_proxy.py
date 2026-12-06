@@ -25,7 +25,7 @@ def test_normalize_zeep_xml_rewrites_prefixes_and_strips_wsa():
         'xmlns:wsa="http://www.w3.org/2005/08/addressing">'
         "<soap-env:Header>"
         "<wsa:Action>http://www.onvif.org/ver10/device/wsdl/GetCapabilities</wsa:Action>"
-        "<wsa:To>http://192.168.4.187:8899/onvif/device_service</wsa:To>"
+        "<wsa:To>http://192.168.1.101:8899/onvif/device_service</wsa:To>"
         "</soap-env:Header>"
         '<soap-env:Body><ns0:GetCapabilities xmlns:ns0="http://www.onvif.org/ver10/device/wsdl">'
         "<ns0:Category>All</ns0:Category></ns0:GetCapabilities></soap-env:Body></soap-env:Envelope>"
@@ -102,11 +102,11 @@ def test_emulated_relative_move_triggers_continuous_move_stop_and_status():
         return 200, "application/soap+xml", b"<ok/>"
 
     cfg = CameraConfig(
-        name="pool_ptz",
-        target_host="192.168.4.14",
+        name="backyard_ptz",
+        target_host="192.168.1.102",
         target_port=8000,
         listen_port=8900,
-        advertise_host="192.168.1.143",
+        advertise_host="192.168.1.50",
         username="camera",
         password="secret",
         emulate_autotracking=True,
@@ -220,11 +220,11 @@ def test_virtual_home_preset_return_and_zero_step_settle():
         return 200, "application/soap+xml", b"<ok/>"
 
     cfg = CameraConfig(
-        name="garage",
-        target_host="192.168.4.187",
+        name="driveway_ptz",
+        target_host="192.168.1.101",
         target_port=8899,
         listen_port=8899,
-        advertise_host="192.168.1.143",
+        advertise_host="192.168.1.50",
         username="admin",
         password="secret",
         emulate_autotracking=True,
