@@ -17,6 +17,7 @@ Many budget PTZ cameras (Cam720 / Jooan / NVT `JA-K12` / Netsee) and popular PTZ
 `onvif-ptz-proxy` sits between Frigate and your cameras (~20 MB RAM, ~0% idle CPU) and handles both transparently:
 - **XML Normalization (`normalize_xml: true`):** Rewrites `ns0:`/`ns1:` prefixes to standard ONVIF prefixes, strips `<wsa:*>` headers, and rewrites `XAddr` URLs back through the proxy.
 - **Autotracking Emulation (`emulate_autotracking: true`):** Advertises `TranslationSpaceFov` and `MoveStatus="true"`, translates Frigate's FOV `RelativeMove(x, y)` calls into timed `ContinuousMove` + `Stop` commands, and reports accurate `MOVING`/`IDLE` state in `GetStatus`.
+- **Virtual Home Preset (`emulate_home_preset: true`):** For budget cameras that reject ONVIF `SetPreset`/`SetHomePosition`, exposes a virtual `home` preset, tracks cumulative pan/tilt movement offsets from home, and executes the inverse `ContinuousMove` on `GotoPreset("home")`. Re-zero the virtual home anytime via `POST http://<proxy-ip>:8080/reset-home/<camera>`.
 
 ---
 

@@ -70,6 +70,7 @@ class CameraConfig:
     password: str = ""
     normalize_xml: bool = True
     emulate_autotracking: bool = False
+    emulate_home_preset: bool = False
     pan_fov_seconds: float = 1.2
     tilt_fov_seconds: float = 0.8
     pan_speed: float = 0.5
@@ -188,18 +189,33 @@ def parse_relative_move(xml_text: str) -> tuple[str, float, float]:
 
 
 def inject_fov_into_profiles(xml_text: str) -> str:
-    """Ensure every PTZConfiguration in GetProfilesResponse has DefaultRelativePanTiltTranslationSpace."""
+    """Ensure every PTZConfiguration in GetProfilesResponse has DefaultRelativePanTiltTranslationSpace=FOV."""
     def _patch_ptz_cfg(m: re.Match[str]) -> str:
         block = m.group(0)
-        if "DefaultRelativePanTiltTranslationSpace" in block:
-            return block
+        if re.search(
+            r"<(?:[a-zA-Z0-9_-]+:)?DefaultRelativePanTiltTranslationSpace\b[^>]*>.*?</(?:[a-zA-Z0-9_-]+:)?DefaultRelativePanTiltTranslationSpace>",
+            block,
+            flags=re.S,
+        ):
+            return re.sub(
+                r"(<(?:[a-zA-Z0-9_-]+:)?DefaultRelativePanTiltTranslationSpace\b[^>]*>).*?(</(?:[a-zA-Z0-9_-]+:)?DefaultRelativePanTiltTranslationSpace>)",
+                rf"\1{FOV_SPACE_URI}\2",
+                block,
+                count=1,
+                flags=re.S,
+            )
         # Detect schema prefix used inside PTZConfiguration (usually tt:)
         pm = re.search(r"<([a-zA-Z0-9_-]+):NodeToken\b", block)
-        p = f"{pm.group(1)}:" if pm else "tt:"
-        tag = f"<{p}DefaultRelativePanTiltTranslationSpace>{FOV_SPACE_URI}</{p}DefaultRelativePanTiltTranslationSpace>"
-        # Insert right after NodeToken (or before closing PTZConfiguration)
-        if re.search(rf"</{p}NodeToken>", block):
-            return re.sub(rf"(</{p}NodeToken>)", rf"\1{tag}", block, count=1)
+        if pm:
+            p = f"{pm.group(1)}:"
+            tag = f"<{p}DefaultRelativePanTiltTranslationSpace>{FOV_SPACE_URI}</{p}DefaultRelativePanTiltTranslationSpace>"
+            if re.search(rf"</{p}NodeToken>", block):
+                return re.sub(rf"(</{p}NodeToken>)", rf"\1{tag}", block, count=1)
+        else:
+            tag = (
+                '<tt:DefaultRelativePanTiltTranslationSpace xmlns:tt="http://www.onvif.org/ver10/schema">'
+                f"{FOV_SPACE_URI}</tt:DefaultRelativePanTiltTranslationSpace>"
+            )
         return re.sub(r"(</(?:[a-zA-Z0-9_-]+:)?PTZConfiguration>)", rf"{tag}\1", block, count=1)
 
     return re.sub(
@@ -265,6 +281,39 @@ def inject_move_status_capability(xml_text: str, status_code: int) -> tuple[int,
     return status_code, patched
 
 
+def inject_virtual_home_preset(xml_text: str) -> str:
+    """Inject a virtual 'home' preset into GetPresetsResponse if none exists."""
+    if re.search(r"<(?:[a-zA-Z0-9_-]+:)?Name\b[^>]*>\s*home\s*</", xml_text, flags=re.I):
+        return xml_text
+    preset_xml = (
+        '<tptz:Preset xmlns:tptz="http://www.onvif.org/ver20/ptz/wsdl" '
+        'xmlns:tt="http://www.onvif.org/ver10/schema" token="home">'
+        "<tt:Name>home</tt:Name></tptz:Preset>"
+    )
+    if re.search(r"<(?:[a-zA-Z0-9_-]+:)?GetPresetsResponse\b[^>]*/\s*>", xml_text):
+        return re.sub(
+            r"<((?:[a-zA-Z0-9_-]+:)?GetPresetsResponse)(\b[^>]*?)/\s*>",
+            rf"<\1\2>{preset_xml}</\1>",
+            xml_text,
+            count=1,
+        )
+    if re.search(r"</(?:[a-zA-Z0-9_-]+:)?GetPresetsResponse>", xml_text):
+        return re.sub(
+            r"(</(?:[a-zA-Z0-9_-]+:)?GetPresetsResponse>)",
+            rf"{preset_xml}\1",
+            xml_text,
+            count=1,
+        )
+    return xml_text
+
+
+def parse_goto_preset(xml_text: str) -> tuple[str, str]:
+    """Extract (profile_token, preset_token) from GotoPreset request."""
+    pt_m = re.search(r"<(?:[a-zA-Z0-9_-]+:)?ProfileToken\b[^>]*>\s*([^<\s]+)\s*</", xml_text)
+    pr_m = re.search(r"<(?:[a-zA-Z0-9_-]+:)?PresetToken\b[^>]*>\s*([^<\s]+)\s*</", xml_text)
+    return (pt_m.group(1) if pt_m else "profile_0", pr_m.group(1) if pr_m else "")
+
+
 def override_get_status_move_state(xml_text: str, is_moving: bool) -> str:
     """Override MoveStatus/PanTilt in GetStatusResponse with emulated MOVING/IDLE state."""
     state = "MOVING" if is_moving else "IDLE"
@@ -313,6 +362,9 @@ class CameraProxyState:
         self._cancel_event: threading.Event | None = None
         self._worker: threading.Thread | None = None
         self._ptz_path: str = "/onvif/ptz_service"
+        self._offset_x: float = 0.0
+        self._offset_y: float = 0.0
+        self._real_home_present: bool = False
         self.stats: dict[str, Any] = {
             "requests": 0,
             "emulated_moves": 0,
@@ -320,6 +372,16 @@ class CameraProxyState:
             "last_action": "",
             "last_error": "",
         }
+
+    def reset_home_offset(self) -> None:
+        with self._lock:
+            self._offset_x = 0.0
+            self._offset_y = 0.0
+
+    @property
+    def offset(self) -> tuple[float, float]:
+        with self._lock:
+            return (round(self._offset_x, 4), round(self._offset_y, 4))
 
     @property
     def is_moving(self) -> bool:
@@ -365,10 +427,19 @@ class CameraProxyState:
             self._moving = False
 
     def start_emulated_relative_move(
-        self, path: str, token: str, x: float, y: float, fallback_header: str
+        self,
+        path: str,
+        token: str,
+        x: float,
+        y: float,
+        fallback_header: str,
+        track_offset: bool = True,
+        clamp_unit: bool = True,
     ) -> None:
-        x = max(-1.0, min(1.0, x))
-        y = max(-1.0, min(1.0, y))
+        if clamp_unit:
+            x = max(-1.0, min(1.0, x))
+            y = max(-1.0, min(1.0, y))
+        raw_x, raw_y = x, y
         if self.cfg.invert_pan:
             x = -x
         if self.cfg.invert_tilt:
@@ -376,17 +447,28 @@ class CameraProxyState:
 
         dt_x = abs(x) * self.cfg.pan_fov_seconds
         dt_y = abs(y) * self.cfg.tilt_fov_seconds
-        dt = min(self.cfg.max_move_seconds, max(dt_x, dt_y))
+        max_dt = self.cfg.max_move_seconds if clamp_unit else max(self.cfg.max_move_seconds, 10.0)
+        dt = min(max_dt, max(dt_x, dt_y))
 
         # Cancel any prior move
         with self._lock:
             if self._cancel_event is not None:
                 self._cancel_event.set()
-            if dt < self.cfg.min_move_seconds:
-                self._moving = False
-                return
             cancel = threading.Event()
             self._cancel_event = cancel
+            if dt < self.cfg.min_move_seconds:
+                # Hold brief settle window so Frigate's zero-step calibration measures baseline latency
+                if self.cfg.settle_seconds > 0:
+                    self._moving = True
+                    def _zero_settle() -> None:
+                        cancel.wait(self.cfg.settle_seconds)
+                        with self._lock:
+                            if self._cancel_event is cancel:
+                                self._moving = False
+                    threading.Thread(target=_zero_settle, daemon=True).start()
+                else:
+                    self._moving = False
+                return
             self._moving = True
             self.stats["emulated_moves"] += 1
 
@@ -408,7 +490,9 @@ class CameraProxyState:
                     self.cfg.name, x, y, vx, vy, dt,
                 )
                 self._send_ptz_soap(path, move_body, fallback_header)
+                t0 = time.monotonic()
                 interrupted = cancel.wait(dt)
+                elapsed = dt if not interrupted else min(dt, time.monotonic() - t0)
                 stop_body = (
                     "<tptz:Stop>"
                     f"<tptz:ProfileToken>{token}</tptz:ProfileToken>"
@@ -417,6 +501,15 @@ class CameraProxyState:
                     "</tptz:Stop>"
                 )
                 self._send_ptz_soap(path, stop_body, fallback_header)
+                if track_offset and dt > 0:
+                    frac = elapsed / dt
+                    with self._lock:
+                        self._offset_x += raw_x * frac
+                        self._offset_y += raw_y * frac
+                        if abs(self._offset_x) < 1e-4:
+                            self._offset_x = 0.0
+                        if abs(self._offset_y) < 1e-4:
+                            self._offset_y = 0.0
                 if not interrupted and self.cfg.settle_seconds > 0:
                     cancel.wait(self.cfg.settle_seconds)
             except Exception as e:
@@ -432,8 +525,19 @@ class CameraProxyState:
         self._worker = t
         t.start()
 
-    def start_preset_settle_window(self) -> None:
-        if self.cfg.preset_move_seconds <= 0:
+    def start_virtual_home_return(self, path: str, token: str, fallback_header: str) -> None:
+        with self._lock:
+            ox, oy = self._offset_x, self._offset_y
+        if abs(ox) < 1e-4 and abs(oy) < 1e-4:
+            self.start_preset_settle_window(duration=self.cfg.settle_seconds)
+            return
+        self.start_emulated_relative_move(
+            path, token, -ox, -oy, fallback_header, track_offset=True, clamp_unit=False
+        )
+
+    def start_preset_settle_window(self, duration: float | None = None) -> None:
+        wait_s = self.cfg.preset_move_seconds if duration is None else duration
+        if wait_s <= 0:
             return
         with self._lock:
             if self._cancel_event is not None:
@@ -443,7 +547,7 @@ class CameraProxyState:
             self._moving = True
 
         def _wait() -> None:
-            cancel.wait(self.cfg.preset_move_seconds)
+            cancel.wait(wait_s)
             with self._lock:
                 if self._cancel_event is cancel:
                     self._moving = False
@@ -476,6 +580,18 @@ class CameraProxyState:
 
             if action == "GotoPreset":
                 self.cancel_active_move()
+                if self.cfg.emulate_home_preset and not self._real_home_present:
+                    token, preset_tok = parse_goto_preset(xml_in)
+                    if preset_tok.lower() == "home":
+                        fallback_hdr = extract_wsse_header(xml_in)
+                        self.start_virtual_home_return(path, token, fallback_hdr)
+                        resp = (
+                            '<?xml version="1.0" encoding="UTF-8"?>'
+                            '<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" '
+                            'xmlns:tptz="http://www.onvif.org/ver20/ptz/wsdl">'
+                            "<s:Body><tptz:GotoPresetResponse/></s:Body></s:Envelope>"
+                        ).encode("utf-8")
+                        return 200, "application/soap+xml; charset=utf-8", resp
 
         # Forward request to real camera
         out_xml = normalize_zeep_xml(xml_in) if (xml_in and self.cfg.normalize_xml) else xml_in
@@ -513,6 +629,12 @@ class CameraProxyState:
                 code, resp_text = inject_move_status_capability(resp_text, code)
             elif action == "GetStatus" and code == 200:
                 resp_text = override_get_status_move_state(resp_text, self.is_moving)
+            elif action == "GetPresets" and code == 200 and self.cfg.emulate_home_preset:
+                self._real_home_present = bool(
+                    re.search(r"<(?:[a-zA-Z0-9_-]+:)?Name\b[^>]*>\s*home\s*</", resp_text, flags=re.I)
+                )
+                if not self._real_home_present:
+                    resp_text = inject_virtual_home_preset(resp_text)
             elif action == "GotoPreset" and code == 200:
                 self.start_preset_settle_window()
 
@@ -566,7 +688,9 @@ def make_health_handler(states: list[CameraProxyState]) -> type[BaseHTTPRequestH
                         "advertise": s.cfg.advertise_addr,
                         "normalize_xml": s.cfg.normalize_xml,
                         "emulate_autotracking": s.cfg.emulate_autotracking,
+                        "emulate_home_preset": s.cfg.emulate_home_preset,
                         "moving": s.is_moving,
+                        "offset": {"x": s.offset[0], "y": s.offset[1]},
                         "stats": s.stats,
                     }
                     for s in states
@@ -579,6 +703,23 @@ def make_health_handler(states: list[CameraProxyState]) -> type[BaseHTTPRequestH
             self.send_header("Connection", "close")
             self.end_headers()
             self.wfile.write(body)
+
+        def do_POST(self) -> None:
+            if self.path.startswith("/reset-home/"):
+                cam_name = self.path.split("/reset-home/", 1)[1].strip("/")
+                for s in states:
+                    if s.cfg.name == cam_name:
+                        s.reset_home_offset()
+                        body = json.dumps({"status": "ok", "camera": cam_name, "offset": {"x": 0.0, "y": 0.0}}).encode("utf-8")
+                        self.send_response(200)
+                        self.send_header("Content-Type", "application/json")
+                        self.send_header("Content-Length", str(len(body)))
+                        self.send_header("Connection", "close")
+                        self.end_headers()
+                        self.wfile.write(body)
+                        return
+            self.send_response(404)
+            self.end_headers()
 
     return HealthHandler
 
@@ -622,6 +763,7 @@ def load_camera_configs(config_path: str) -> tuple[int, list[CameraConfig]]:
         password=os.environ.get("CAMERA_PASSWORD", ""),
         normalize_xml=os.environ.get("NORMALIZE_XML", "true").lower() == "true",
         emulate_autotracking=os.environ.get("EMULATE_AUTOTRACKING", "false").lower() == "true",
+        emulate_home_preset=os.environ.get("EMULATE_HOME_PRESET", "false").lower() == "true",
         pan_fov_seconds=float(os.environ.get("PAN_FOV_SECONDS", "1.2")),
         tilt_fov_seconds=float(os.environ.get("TILT_FOV_SECONDS", "0.8")),
         pan_speed=float(os.environ.get("PAN_SPEED", "0.5")),
@@ -651,13 +793,14 @@ def main() -> None:
         t = threading.Thread(target=srv.serve_forever, daemon=True, name=f"srv-{cfg.name}")
         t.start()
         logger.info(
-            "Camera '%s': listening on 0.0.0.0:%d -> %s (advertise=%s, normalize_xml=%s, emulate_autotracking=%s)",
+            "Camera '%s': listening on 0.0.0.0:%d -> %s (advertise=%s, normalize_xml=%s, emulate_autotracking=%s, emulate_home_preset=%s)",
             cfg.name,
             cfg.listen_port,
             cfg.target_base,
             cfg.advertise_addr,
             cfg.normalize_xml,
             cfg.emulate_autotracking,
+            cfg.emulate_home_preset,
         )
 
     if health_port > 0:

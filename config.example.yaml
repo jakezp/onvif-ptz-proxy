@@ -13,8 +13,9 @@ cameras:
     username: "admin"
     password: "your_camera_password"
     normalize_xml: true
-    # Set to true once you save a "home" preset on the camera and want Frigate autotracking
-    emulate_autotracking: false
+    emulate_autotracking: true
+    # Enable virtual dead-reckoned 'home' preset for cameras that reject SetPreset/SetHomePosition
+    emulate_home_preset: true
     pan_fov_seconds: 1.4
     tilt_fov_seconds: 0.9
     pan_speed: 0.5
