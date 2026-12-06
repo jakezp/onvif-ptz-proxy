@@ -175,6 +175,19 @@ def test_inject_fov_into_profiles_replaces_generic_space():
     assert "TranslationGenericSpace" not in patched
 
 
+def test_inject_fov_into_config_options_preserves_xsd_order():
+    opts_xml = (
+        "<tptz:GetConfigurationOptionsResponse><tptz:PTZConfigurationOptions><tt:Spaces>"
+        "<tt:RelativePanTiltTranslationSpace><tt:URI>http://www.onvif.org/ver10/tptz/PanTiltSpaces/TranslationGenericSpace</tt:URI></tt:RelativePanTiltTranslationSpace>"
+        "<tt:RelativeZoomTranslationSpace><tt:URI>http://www.onvif.org/ver10/tptz/ZoomSpaces/TranslationGenericSpace</tt:URI></tt:RelativeZoomTranslationSpace>"
+        "<tt:ContinuousPanTiltVelocitySpace><tt:URI>v</tt:URI></tt:ContinuousPanTiltVelocitySpace>"
+        "</tt:Spaces></tptz:PTZConfigurationOptions></tptz:GetConfigurationOptionsResponse>"
+    )
+    patched = inject_fov_into_config_options(opts_xml)
+    assert FOV_SPACE_URI in patched
+    assert patched.index(FOV_SPACE_URI) < patched.index("<tt:RelativeZoomTranslationSpace>")
+
+
 def test_inject_virtual_home_preset_and_parse_goto():
     empty_self_closing = '<tptz:GetPresetsResponse xmlns:tptz="http://www.onvif.org/ver20/ptz/wsdl"/>'
     patched = inject_virtual_home_preset(empty_self_closing)

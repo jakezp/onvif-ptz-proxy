@@ -242,7 +242,23 @@ def inject_fov_into_config_options(xml_text: str) -> str:
         f"</{p}RelativePanTiltTranslationSpace>"
     )
 
-    # Insert before ContinuousPanTiltVelocitySpace or at end of Spaces
+    # Insert in strict ONVIF PTZSpaces XSD sequence order:
+    # RelativePanTiltTranslationSpace must appear before RelativeZoomTranslationSpace
+    # and ContinuousPanTiltVelocitySpace (zeep drops out-of-order sequence elements).
+    if re.search(rf"</{p}RelativePanTiltTranslationSpace>", xml_text):
+        return re.sub(
+            rf"(</{p}RelativePanTiltTranslationSpace>)",
+            rf"\1{fov_block}",
+            xml_text,
+            count=1,
+        )
+    if re.search(rf"<{p}RelativeZoomTranslationSpace\b", xml_text):
+        return re.sub(
+            rf"(<{p}RelativeZoomTranslationSpace\b)",
+            rf"{fov_block}\1",
+            xml_text,
+            count=1,
+        )
     if re.search(rf"<{p}ContinuousPanTiltVelocitySpace\b", xml_text):
         return re.sub(
             rf"(<{p}ContinuousPanTiltVelocitySpace\b)",
