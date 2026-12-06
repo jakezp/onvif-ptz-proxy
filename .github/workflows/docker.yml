@@ -20,7 +20,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install pytest PyYAML
-      - run: pytest -v
+      - run: python -m pytest -v
 
   docker:
     needs: test
