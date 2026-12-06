@@ -1,0 +1,26 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>onvif-ptz-proxy</Name>
+  <Repository>ghcr.io/jakezp/onvif-ptz-proxy:latest</Repository>
+  <Registry>https://github.com/jakezp/onvif-ptz-proxy/pkgs/container/onvif-ptz-proxy</Registry>
+  <Network>br0</Network>
+  <MyIP>192.168.1.143</MyIP>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/jakezp/onvif-ptz-proxy/issues</Support>
+  <Project>https://github.com/jakezp/onvif-ptz-proxy</Project>
+  <Overview>Lightweight multi-camera ONVIF PTZ compatibility and Frigate autotracking emulation proxy. Fixes cheap PTZ cameras (e.g. NVT JA-K12 / Cam720 / Jooan) whose ONVIF XML parsers reject zeep ns0: namespace prefixes, and optionally emulates TranslationSpaceFov (RelativeMove) + MoveStatus over ContinuousMove + Stop so Frigate PTZ autotracking works on Reolink and budget PTZ cameras.</Overview>
+  <Category>HomeAutomation: Security: Tools:</Category>
+  <WebUI>http://[IP]:[PORT:8080]/status</WebUI>
+  <TemplateURL>https://raw.githubusercontent.com/jakezp/onvif-ptz-proxy/main/unraid/onvif-ptz-proxy.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/blakeblackshear/frigate/master/web/public/images/android-chrome-192x192.png</Icon>
+  <ExtraParams>--restart=unless-stopped</ExtraParams>
+  <PostArgs/>
+  <CPUset/>
+  <Requires>Create config.yaml inside your appdata folder (see config.example.yaml in the repository).</Requires>
+  <Config Name="Config Directory" Target="/config" Default="/mnt/user/appdata/onvif-ptz-proxy" Mode="rw" Description="Directory containing config.yaml" Type="Path" Display="always" Required="true" Mask="false">/mnt/cache/appdata/onvif-ptz-proxy</Config>
+  <Config Name="Status / Health Port" Target="8080" Default="8080" Mode="tcp" Description="JSON health &amp; camera status endpoint (/status)" Type="Port" Display="always" Required="true" Mask="false">8080</Config>
+  <Config Name="Camera 1 ONVIF Port" Target="8899" Default="8899" Mode="tcp" Description="ONVIF listen port for camera 1 (e.g. garage)" Type="Port" Display="always" Required="true" Mask="false">8899</Config>
+  <Config Name="Camera 2 ONVIF Port" Target="8900" Default="8900" Mode="tcp" Description="ONVIF listen port for camera 2 (e.g. pool_ptz)" Type="Port" Display="always" Required="false" Mask="false">8900</Config>
+  <Config Name="Log Level" Target="LOG_LEVEL" Default="INFO" Mode="" Description="Python log level (DEBUG, INFO, WARNING, ERROR)" Type="Variable" Display="advanced" Required="false" Mask="false">INFO</Config>
+</Container>

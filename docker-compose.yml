@@ -1,0 +1,11 @@
+services:
+  onvif-ptz-proxy:
+    image: ghcr.io/jakezp/onvif-ptz-proxy:latest
+    container_name: onvif-ptz-proxy
+    restart: unless-stopped
+    volumes:
+      - ./config.yaml:/config/config.yaml:ro
+    ports:
+      - "8080:8080"
+      - "8899:8899"
+      - "8900:8900"
