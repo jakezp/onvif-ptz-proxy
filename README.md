@@ -177,10 +177,11 @@ docker run -d \
 1. **Home preset:**
    - **Cameras with ONVIF presets (e.g. Reolink):** Save a real `home` preset on the camera (via the camera app or ONVIF `SetPreset`) and set `emulate_home_preset: false`. You can run Frigate's `calibrate_on_startup: true` once to auto-generate `movement_weights`, then switch it to `false` so restarts stay fast.
    - **Cameras without ONVIF presets (e.g. Cam720 / NVT JA-K12):** Point the camera at your desired home view, set `emulate_home_preset: true`, keep `calibrate_on_startup: false` in Frigate (so 30 calibration steps don't introduce stepper drift), and seed `movement_weights` (e.g. `0, 1, 0.2, 0.2, 1.15, 0`).
-2. **Tune FOV timing (`pan_fov_seconds` / `tilt_fov_seconds`):**
-   - `pan_fov_seconds` = seconds of `ContinuousMove` at `pan_speed` to sweep **one full horizontal screen width** (FOV).
-   - `tilt_fov_seconds` = seconds at `tilt_speed` to sweep **one full vertical screen height** (FOV).
-   - If the camera overshoots a moving person, lower the seconds; if it undershoots, raise them.
+2. **Tune Half-FOV timing & stream-latency settle (`pan_fov_seconds`, `tilt_fov_seconds`, `settle_seconds`):**
+   - In ONVIF `TranslationSpaceFov`, Frigate sends `pan = ((cx / W) - 0.5) * 2`, so **`x = 1.0` equals HALF a screen width** (center → edge = `50%` FOV), and `y = 1.0` equals **HALF a screen height**.
+   - `pan_fov_seconds` = seconds of `ContinuousMove` at `pan_speed` to sweep **half** a horizontal screen width (`50% W`). Slightly under-shooting is smoother than overshooting.
+   - `tilt_fov_seconds` = seconds to sweep **half** a vertical screen height (`50% H`). Set `tilt_fov_seconds: 0.0` on close-range/indoor cameras for smooth **pan-only** tracking (prevents tilting down toward feet).
+   - **`settle_seconds` is critical:** Set it slightly higher than the camera's RTSP → Frigate video latency (typically `1.0`–`1.3s`). If `settle_seconds` is too short, Frigate sees stale pre-move frames and oscillates wildly.
    - If pan or tilt moves the opposite direction, set `invert_pan: true` or `invert_tilt: true`.
 
 ---

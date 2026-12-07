@@ -17,12 +17,16 @@ cameras:
     # Enable virtual dead-reckoned 'home' preset for cameras that reject SetPreset/SetHomePosition
     emulate_home_preset: true
     sequential_axes: true
-    pan_fov_seconds: 1.5
-    tilt_fov_seconds: 0.9
-    pan_speed: 0.5
-    tilt_speed: 0.5
-    motor_deadband_seconds: 0.06
-    settle_seconds: 0.15
+    # Half-FOV timing: in ONVIF TranslationSpaceFov, x=1.0 moves 50% of screen width (center -> edge).
+    # Set tilt_fov_seconds: 0.0 for indoor/close-range cameras to lock tilt (pan-only tracking).
+    pan_fov_seconds: 0.65
+    tilt_fov_seconds: 0.0
+    pan_speed: 0.3
+    tilt_speed: 0.3
+    motor_deadband_seconds: 0.04
+    min_move_seconds: 0.12
+    # Must exceed the camera's RTSP -> Frigate detect latency (~1.0s) so Frigate doesn't double-fire on stale frames
+    settle_seconds: 1.05
     preset_move_seconds: 2.5
 
   # Example 2: Reolink PTZ (e.g. P830 / RLC-823A / E1 Outdoor)
@@ -38,10 +42,13 @@ cameras:
     emulate_autotracking: true
     emulate_home_preset: false
     sequential_axes: true
-    pan_fov_seconds: 1.0
-    tilt_fov_seconds: 1.2
+    # Half-FOV timing (x=1.0 -> 50% W, y=1.0 -> 50% H)
+    pan_fov_seconds: 0.48
+    tilt_fov_seconds: 0.50
     pan_speed: 1.0
     tilt_speed: 0.5
     motor_deadband_seconds: 0.15
-    settle_seconds: 0.15
+    min_move_seconds: 0.08
+    # Must exceed camera RTSP -> Frigate detect latency (~1.25s on Reolink)
+    settle_seconds: 1.30
     preset_move_seconds: 2.5
