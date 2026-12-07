@@ -27,7 +27,7 @@ Many budget PTZ cameras (Cam720 / Jooan / NVT `JA-K12` / Netsee) and popular PTZ
 
 `onvif-ptz-proxy` sits between Frigate and your cameras and handles all three transparently:
 - **XML Normalization (`normalize_xml: true`):** Rewrites `ns0:`/`ns1:` prefixes to standard ONVIF prefixes, strips `<wsa:*>` headers, and rewrites `XAddr` URLs back through the proxy.
-- **Autotracking Emulation (`emulate_autotracking: true`):** Advertises `TranslationSpaceFov` (in strict ONVIF XSD order), `MoveStatus="true"`, and `Position.PanTilt`, translates Frigate's FOV `RelativeMove(x, y)` calls into timed `ContinuousMove` + `Stop` commands, and reports accurate `MOVING`/`IDLE` state in `GetStatus`.
+- **Autotracking Emulation (`emulate_autotracking: true`):** Advertises `TranslationSpaceFov` (in strict ONVIF XSD order), `MoveStatus="true"`, and `Position.PanTilt`, translates Frigate's FOV `RelativeMove(x, y)` calls into timed `ContinuousMove` + `Stop` commands (automatically splitting diagonal moves into single-axis pan-then-tilt steps via `sequential_axes: true`, since Reolink and Cam720/NVT firmware silently ignore diagonal `ContinuousMove`), compensates for motor startup inertia (`motor_deadband_seconds`), and reports accurate `MOVING`/`IDLE` state in `GetStatus`.
 - **Virtual Home Preset (`emulate_home_preset: true`):** For cameras that reject ONVIF `SetPreset`/`SetHomePosition`, exposes a virtual `home` preset, tracks cumulative pan/tilt offsets from home, and executes the inverse `ContinuousMove` on `GotoPreset("home")`. Re-zero the virtual home anytime via `POST http://<proxy-ip>:8080/reset-home/<camera>`.
 
 ---

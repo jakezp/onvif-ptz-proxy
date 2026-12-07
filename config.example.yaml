@@ -16,11 +16,13 @@ cameras:
     emulate_autotracking: true
     # Enable virtual dead-reckoned 'home' preset for cameras that reject SetPreset/SetHomePosition
     emulate_home_preset: true
-    pan_fov_seconds: 1.4
+    sequential_axes: true
+    pan_fov_seconds: 1.5
     tilt_fov_seconds: 0.9
     pan_speed: 0.5
     tilt_speed: 0.5
-    settle_seconds: 0.2
+    motor_deadband_seconds: 0.06
+    settle_seconds: 0.15
     preset_move_seconds: 2.5
 
   # Example 2: Reolink PTZ (e.g. P830 / RLC-823A / E1 Outdoor)
@@ -35,9 +37,11 @@ cameras:
     normalize_xml: false
     emulate_autotracking: true
     emulate_home_preset: false
-    pan_fov_seconds: 1.2
-    tilt_fov_seconds: 0.8
-    pan_speed: 0.5
+    sequential_axes: true
+    pan_fov_seconds: 1.0
+    tilt_fov_seconds: 1.2
+    pan_speed: 1.0
     tilt_speed: 0.5
+    motor_deadband_seconds: 0.15
     settle_seconds: 0.15
     preset_move_seconds: 2.5

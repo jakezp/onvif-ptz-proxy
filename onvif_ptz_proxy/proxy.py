@@ -77,6 +77,8 @@ class CameraConfig:
     tilt_speed: float = 0.5
     min_move_seconds: float = 0.08
     max_move_seconds: float = 3.0
+    motor_deadband_seconds: float = 0.0
+    sequential_axes: bool = True
     settle_seconds: float = 0.15
     preset_move_seconds: float = 2.5
     invert_pan: bool = False
@@ -470,6 +472,11 @@ class CameraProxyState:
             {"Content-Type": "application/soap+xml; charset=utf-8"},
             "POST",
         )
+        if code >= 400:
+            snippet = data.decode("utf-8", errors="replace")[:200]
+            logger.warning("%s: Emulated PTZ SOAP HTTP %d on %s: %s", self.cfg.name, code, path, snippet)
+            self.stats["errors"] += 1
+            self.stats["last_error"] = f"HTTP {code} on {path}"
         return code, data
 
     def cancel_active_move(self) -> None:
@@ -497,10 +504,28 @@ class CameraProxyState:
         if self.cfg.invert_tilt:
             y = -y
 
-        dt_x = abs(x) * self.cfg.pan_fov_seconds
-        dt_y = abs(y) * self.cfg.tilt_fov_seconds
         max_dt = self.cfg.max_move_seconds if clamp_unit else max(self.cfg.max_move_seconds, 10.0)
-        dt = min(max_dt, max(dt_x, dt_y))
+        dt_x = min(max_dt, abs(x) * self.cfg.pan_fov_seconds)
+        dt_y = min(max_dt, abs(y) * self.cfg.tilt_fov_seconds)
+        deadband = max(0.0, self.cfg.motor_deadband_seconds)
+
+        # Build movement steps:
+        # Most consumer PTZs (Reolink, Cam720/NVT) silently ignore diagonal ContinuousMove
+        # (both x!=0 and y!=0) while returning HTTP 200. Split into single-axis steps by default.
+        steps: list[tuple[float, float, float, float, float, float]] = []
+        if self.cfg.sequential_axes:
+            if dt_x >= self.cfg.min_move_seconds:
+                vx = (1.0 if x > 0 else -1.0) * self.cfg.pan_speed
+                steps.append((vx, 0.0, dt_x + deadband, dt_x, raw_x, 0.0))
+            if dt_y >= self.cfg.min_move_seconds:
+                vy = (1.0 if y > 0 else -1.0) * self.cfg.tilt_speed
+                steps.append((0.0, vy, dt_y + deadband, dt_y, 0.0, raw_y))
+        else:
+            dt = max(dt_x, dt_y)
+            if dt >= self.cfg.min_move_seconds:
+                vx = (1.0 if x > 0 else -1.0) * self.cfg.pan_speed * (dt_x / dt) if dt_x > 0 else 0.0
+                vy = (1.0 if y > 0 else -1.0) * self.cfg.tilt_speed * (dt_y / dt) if dt_y > 0 else 0.0
+                steps.append((vx, vy, dt + deadband, dt, raw_x, raw_y))
 
         # Cancel any prior move
         with self._lock:
@@ -508,7 +533,7 @@ class CameraProxyState:
                 self._cancel_event.set()
             cancel = threading.Event()
             self._cancel_event = cancel
-            if dt < self.cfg.min_move_seconds:
+            if not steps:
                 # Hold brief settle window so Frigate's zero-step calibration measures baseline latency
                 if self.cfg.settle_seconds > 0:
                     self._moving = True
@@ -524,27 +549,9 @@ class CameraProxyState:
             self._moving = True
             self.stats["emulated_moves"] += 1
 
-        vx = (1.0 if x > 0 else -1.0) * self.cfg.pan_speed * (dt_x / dt) if dt_x > 0 else 0.0
-        vy = (1.0 if y > 0 else -1.0) * self.cfg.tilt_speed * (dt_y / dt) if dt_y > 0 else 0.0
-
         def _run() -> None:
+            interrupted = False
             try:
-                move_body = (
-                    "<tptz:ContinuousMove>"
-                    f"<tptz:ProfileToken>{token}</tptz:ProfileToken>"
-                    "<tptz:Velocity>"
-                    f'<tt:PanTilt x="{vx:.3f}" y="{vy:.3f}"/>'
-                    "</tptz:Velocity>"
-                    "</tptz:ContinuousMove>"
-                )
-                logger.debug(
-                    "%s: Emulating RelativeMove(x=%.3f, y=%.3f) -> ContinuousMove(vx=%.3f, vy=%.3f) for %.3fs",
-                    self.cfg.name, x, y, vx, vy, dt,
-                )
-                self._send_ptz_soap(path, move_body, fallback_header)
-                t0 = time.monotonic()
-                interrupted = cancel.wait(dt)
-                elapsed = dt if not interrupted else min(dt, time.monotonic() - t0)
                 stop_body = (
                     "<tptz:Stop>"
                     f"<tptz:ProfileToken>{token}</tptz:ProfileToken>"
@@ -552,16 +559,40 @@ class CameraProxyState:
                     "<tptz:Zoom>false</tptz:Zoom>"
                     "</tptz:Stop>"
                 )
-                self._send_ptz_soap(path, stop_body, fallback_header)
-                if track_offset and dt > 0:
-                    frac = elapsed / dt
-                    with self._lock:
-                        self._offset_x += raw_x * frac
-                        self._offset_y += raw_y * frac
-                        if abs(self._offset_x) < 1e-4:
-                            self._offset_x = 0.0
-                        if abs(self._offset_y) < 1e-4:
-                            self._offset_y = 0.0
+                for idx, (vx, vy, total_dt, eff_dt, ox_step, oy_step) in enumerate(steps):
+                    move_body = (
+                        "<tptz:ContinuousMove>"
+                        f"<tptz:ProfileToken>{token}</tptz:ProfileToken>"
+                        "<tptz:Velocity>"
+                        f'<tt:PanTilt x="{vx:.3f}" y="{vy:.3f}"/>'
+                        "</tptz:Velocity>"
+                        "</tptz:ContinuousMove>"
+                    )
+                    logger.debug(
+                        "%s: Emulating RelativeMove step %d/%d -> ContinuousMove(vx=%.3f, vy=%.3f) for %.3fs",
+                        self.cfg.name, idx + 1, len(steps), vx, vy, total_dt,
+                    )
+                    self._send_ptz_soap(path, move_body, fallback_header)
+                    t0 = time.monotonic()
+                    interrupted = cancel.wait(total_dt)
+                    elapsed = total_dt if not interrupted else min(total_dt, time.monotonic() - t0)
+                    self._send_ptz_soap(path, stop_body, fallback_header)
+                    if track_offset and eff_dt > 0:
+                        frac = 1.0 if not interrupted else max(0.0, min(1.0, (elapsed - deadband) / eff_dt))
+                        with self._lock:
+                            self._offset_x += ox_step * frac
+                            self._offset_y += oy_step * frac
+                            if abs(self._offset_x) < 1e-4:
+                                self._offset_x = 0.0
+                            if abs(self._offset_y) < 1e-4:
+                                self._offset_y = 0.0
+                    if interrupted:
+                        break
+                    if idx + 1 < len(steps):
+                        # Brief gap so camera finishes Stop before starting the next axis
+                        if cancel.wait(0.05):
+                            interrupted = True
+                            break
                 if not interrupted and self.cfg.settle_seconds > 0:
                     cancel.wait(self.cfg.settle_seconds)
             except Exception as e:
@@ -688,6 +719,7 @@ class CameraProxyState:
                 if not self._real_home_present:
                     resp_text = inject_virtual_home_preset(resp_text)
             elif action == "GotoPreset" and code == 200:
+                self.reset_home_offset()
                 self.start_preset_settle_window()
 
         return code, ctype, resp_text.encode("utf-8")

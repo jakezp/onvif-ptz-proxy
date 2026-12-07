@@ -292,3 +292,52 @@ def test_virtual_home_preset_return_and_zero_step_settle():
     # Verify negative pan velocity was sent for home return
     cm_xmls = [xml for act, xml in sent if act == "ContinuousMove"]
     assert any('x="-0.500"' in xml for xml in cm_xmls)
+
+
+def test_diagonal_relative_move_splits_into_sequential_single_axis_moves():
+    sent = []
+
+    def fake_transport(url, body, headers, method):
+        xml = body.decode("utf-8") if body else ""
+        action = extract_soap_action(xml)
+        sent.append((action, xml))
+        return 200, "application/soap+xml", b"<ok/>"
+
+    cfg = CameraConfig(
+        name="backyard_ptz",
+        target_host="192.168.1.102",
+        target_port=8000,
+        listen_port=8900,
+        advertise_host="192.168.1.50",
+        username="camera",
+        password="secret",
+        emulate_autotracking=True,
+        sequential_axes=True,
+        pan_fov_seconds=0.1,
+        tilt_fov_seconds=0.1,
+        pan_speed=1.0,
+        tilt_speed=0.5,
+        motor_deadband_seconds=0.02,
+        min_move_seconds=0.02,
+        settle_seconds=0.02,
+    )
+    state = CameraProxyState(cfg, transport=fake_transport)
+
+    diag_rel = (
+        '<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope">'
+        '<s:Body><tptz:RelativeMove xmlns:tptz="http://www.onvif.org/ver20/ptz/wsdl">'
+        "<tptz:ProfileToken>000</tptz:ProfileToken>"
+        '<tptz:Translation><tt:PanTilt x="-0.5" y="0.4"/></tptz:Translation>'
+        "</tptz:RelativeMove></s:Body></s:Envelope>"
+    ).encode("utf-8")
+    code, _, _ = state.handle_request("POST", "/onvif/ptz_service", diag_rel)
+    assert code == 200
+    time.sleep(0.35)
+    assert state.is_moving is False
+
+    cm_xmls = [xml for act, xml in sent if act == "ContinuousMove"]
+    assert len(cm_xmls) == 2
+    assert 'x="-1.000" y="0.000"' in cm_xmls[0]
+    assert 'x="0.000" y="0.500"' in cm_xmls[1]
+    assert abs(state.offset[0] - (-0.5)) < 1e-3
+    assert abs(state.offset[1] - 0.4) < 1e-3
